@@ -2,11 +2,15 @@
 # -*- coding: utf-8 -*-
 
 import sys
+import io
 import unittest
-import mock
+try:
+    import mock
+except ImportError:
+    from unittest import mock
 
-sys.path.append("..")
-from binlog2sql.binlog2sql_util import *
+sys.path.insert(0, "../binlog2sql")
+from binlog2sql_util import *
 
 
 class TestBinlog2sqlUtil(unittest.TestCase):
@@ -17,7 +21,7 @@ class TestBinlog2sqlUtil(unittest.TestCase):
         self.assertFalse(is_valid_datetime('2015-12-12'))
         self.assertFalse(is_valid_datetime(None))
 
-    @mock.patch('binlog2sql.binlog2sql_util.os.path')
+    @mock.patch('binlog2sql_util.os.path')
     def test_create_unique_file(self, mock_path):
         filename = "test.sql"
         mock_path.exists.return_value = False
@@ -52,7 +56,14 @@ class TestBinlog2sqlUtil(unittest.TestCase):
 
     def test_fix_object(self):
         self.assertEqual(fix_object('ascii'), 'ascii')
-        self.assertEqual(fix_object(u'unicode'), u'unicode'.encode('utf-8'))
+        if PY3PLUS:
+            self.assertEqual(fix_object(u'unicode'), u'unicode')
+        else:
+            self.assertEqual(fix_object(u'unicode'), u'unicode'.encode('utf-8'))
+
+    def test_fix_object_serializes_json_values(self):
+        self.assertEqual(fix_object({b'my_key': b'my_val'}), '{"my_key":"my_val"}')
+        self.assertEqual(fix_object([b'a', {b'b': b'c'}]), '["a",{"b":"c"}]')
 
     def test_generate_sql_pattern(self):
         row = {'values': {'data': 'hello', 'id': 1}}
@@ -92,6 +103,13 @@ class TestBinlog2sqlUtil(unittest.TestCase):
         self.assertEqual(pattern, {'values': ['hello', 1, 'binlog2sql', 1],
                                    'template': 'UPDATE `test`.`tbl` SET `data`=%s, `id`=%s WHERE `data`=%s AND'
                                                ' `id`=%s LIMIT 1;'})
+
+    def test_reversed_lines_handles_utf8_split_across_blocks(self):
+        first_line = 'a界'
+        second_line = 'x' * 4093
+        data = (first_line + '\n' + second_line + '\n').encode('utf-8')
+        self.assertEqual(len(data), 4099)
+        self.assertEqual(list(reversed_lines(io.BytesIO(data))), [second_line, first_line])
 
 
 if __name__ == '__main__':

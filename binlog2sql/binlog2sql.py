@@ -44,10 +44,10 @@ class Binlog2sql(object):
 
         self.binlogList = []
         self.connection = pymysql.connect(**self.conn_setting)
-        with self.connection as cursor:
-            cursor.execute("SHOW MASTER STATUS")
+        with self.connection.cursor() as cursor:
+            cursor.execute("SHOW BINARY LOG STATUS")
             self.eof_file, self.eof_pos = cursor.fetchone()[:2]
-            cursor.execute("SHOW MASTER LOGS")
+            cursor.execute("SHOW BINARY LOGS")
             bin_index = [row[0] for row in cursor.fetchall()]
             if self.start_file not in bin_index:
                 raise ValueError('parameter error: start_file %s not in mysql server' % self.start_file)
@@ -64,7 +64,8 @@ class Binlog2sql(object):
     def process_binlog(self):
         stream = BinLogStreamReader(connection_settings=self.conn_setting, server_id=self.server_id,
                                     log_file=self.start_file, log_pos=self.start_pos, only_schemas=self.only_schemas,
-                                    only_tables=self.only_tables, resume_stream=True, blocking=True)
+                                    only_tables=self.only_tables, resume_stream=True, blocking=True,
+                                    use_column_name_cache=True)
 
         flag_last_event = False
         e_start_pos, last_pos = stream.log_pos, stream.log_pos

@@ -6,6 +6,8 @@ import sys
 import argparse
 import datetime
 import getpass
+import json
+from decimal import Decimal
 from contextlib import contextmanager
 from pymysqlreplication.event import QueryEvent
 from pymysqlreplication.row_event import (
@@ -134,10 +136,30 @@ def compare_items(items):
         return '`%s`=%%s' % k
 
 
+def json_compatible_value(value):
+    if isinstance(value, dict):
+        return {json_compatible_value(k): json_compatible_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_compatible_value(item) for item in value]
+    if PY3PLUS and isinstance(value, bytes):
+        return value.decode('utf-8')
+    elif not PY3PLUS and isinstance(value, unicode):
+        return value.decode('utf-8')
+    if isinstance(value, Decimal):
+        if value == value.to_integral_value():
+            return int(value)
+        return float(value)
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
+        return str(value)
+    return value
+
+
 def fix_object(value):
     """Fixes python objects so that they can be properly inserted into SQL queries"""
     if isinstance(value, set):
         value = ','.join(value)
+    if isinstance(value, (dict, list, tuple)):
+        return json.dumps(json_compatible_value(value), ensure_ascii=False, separators=(',', ':'))
     if PY3PLUS and isinstance(value, bytes):
         return value.decode('utf-8')
     elif not PY3PLUS and isinstance(value, unicode):
@@ -175,7 +197,7 @@ def concat_sql_from_binlog_event(cursor, binlog_event, row=None, e_start_pos=Non
     if isinstance(binlog_event, WriteRowsEvent) or isinstance(binlog_event, UpdateRowsEvent) \
             or isinstance(binlog_event, DeleteRowsEvent):
         pattern = generate_sql_pattern(binlog_event, row=row, flashback=flashback, no_pk=no_pk)
-        sql = cursor.mogrify(pattern['template'], pattern['values'])
+        sql = cursor.cursor().mogrify(pattern['template'], pattern['values'])
         time = datetime.datetime.fromtimestamp(binlog_event.timestamp)
         sql += ' #start %s end %s time %s' % (e_start_pos, binlog_event.packet.log_pos, time)
     elif flashback is False and isinstance(binlog_event, QueryEvent) and binlog_event.query != 'BEGIN' \
@@ -243,17 +265,26 @@ def generate_sql_pattern(binlog_event, row=None, flashback=False, no_pk=False):
 
 def reversed_lines(fin):
     """Generate the lines of file in reverse order."""
-    part = ''
+    part = b'' if PY3PLUS else ''
     for block in reversed_blocks(fin):
         if PY3PLUS:
-            block = block.decode("utf-8")
-        for c in reversed(block):
-            if c == '\n' and part:
-                yield part[::-1]
-                part = ''
-            part += c
+            block += part
+            lines = block.split(b'\n')
+            part = lines[0]
+            for line in reversed(lines[1:]):
+                if line:
+                    yield line.decode('utf-8')
+        else:
+            for c in reversed(block):
+                if c == '\n' and part:
+                    yield part[::-1]
+                    part = ''
+                part += c
     if part:
-        yield part[::-1]
+        if PY3PLUS:
+            yield part.decode('utf-8')
+        else:
+            yield part[::-1]
 
 
 def reversed_blocks(fin, block_size=4096):
